@@ -29,9 +29,9 @@ jobs:
           GHIDRA_URL=$(printf '%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
           [ -n "$GHIDRA_URL" ] || { echo "Failed to resolve Ghidra zip URL for tag $LATEST_TAG"; exit 1; }
           curl -fsSL "https://github.com${GHIDRA_URL}" -o /tmp/ghidra.zip
-          mkdir -p /opt/ghidra
-          unzip -qo /tmp/ghidra.zip -d /opt/ghidra
-          GHIDRA_DIR=$(find /opt/ghidra -maxdepth 2 -type d -name "ghidra_*" | head -n 1)
+          mkdir -p "$HOME/ghidra"
+          unzip -qo /tmp/ghidra.zip -d "$HOME/ghidra"
+          GHIDRA_DIR=$(find "$HOME/ghidra" -maxdepth 2 -type d -name "ghidra_*" | head -n 1)
           [ -x "$GHIDRA_DIR/support/analyzeHeadless" ] || { echo "analyzeHeadless not found"; exit 1; }
           echo "GHIDRA_HOME=$GHIDRA_DIR" >> "$GITHUB_ENV"
 
