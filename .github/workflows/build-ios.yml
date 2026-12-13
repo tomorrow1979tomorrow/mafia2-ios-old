@@ -3,15 +3,16 @@ name: Build MafiaII iOS IPA
 on:
   workflow_dispatch:
     inputs:
-      install_zip_url:
-        description: "Direct download URL for install.zip"
-        required: true
-        type: string
-      apex_bundle_url:
-        description: "Optional direct download URL for apex.zip (leave empty if none)"
+      install_zip_path:
+        description: "Path to install.zip in repo"
         required: false
         type: string
-        default: ""
+        default: "install.zip"
+      apex_zip_path:
+        description: "Optional path to apex.zip in repo (leave empty if none)"
+        required: false
+        type: string
+        default: "apex.zip"
 
 jobs:
   build-ios:
@@ -26,7 +27,7 @@ jobs:
           LATEST_TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/NationalSecurityAgency/ghidra/releases/latest | sed 's#.*/tag/##')
           [ -n "$LATEST_TAG" ] || { echo "Failed to resolve latest Ghidra tag"; exit 1; }
           ASSETS_HTML=$(curl -fsSL "https://github.com/NationalSecurityAgency/ghidra/releases/expanded_assets/$LATEST_TAG")
-          GHIDRA_URL=$(printf '%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
+          GHIDRA_URL=$(printf '\%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
           [ -n "$GHIDRA_URL" ] || { echo "Failed to resolve Ghidra zip URL for tag $LATEST_TAG"; exit 1; }
           curl -fsSL "https://github.com${GHIDRA_URL}" -o /tmp/ghidra.zip
           mkdir -p "$HOME/ghidra"
@@ -41,50 +42,33 @@ jobs:
 
       - name: Stage game executable and PhysX/APEX DLLs
         run: |
+          INSTALL_SRC="${{ inputs.install_zip_path }}"
+          APEX_SRC="${{ inputs.apex_zip_path }}"
           GAME_DIR="$HOME/mafia2-re-data/game"
           PHYSX_DIR="$HOME/mafia2-re-data/physx"
           mkdir -p "$GAME_DIR/pc" "$PHYSX_DIR" /tmp/install_extract
 
-          curl -fsSL "${{ inputs.install_zip_url }}" -o /tmp/install.zip
-          unzip -qo /tmp/install.zip -d /tmp/install_extract
+          echo "Workspace directory: $(pwd)"
+          echo "Using install archive path: $INSTALL_SRC"
+          [ -f "$INSTALL_SRC" ] || { echo "ERROR: File not found at path '$INSTALL_SRC'"; ls -la; exit 1; }
+          ls -lh "$INSTALL_SRC"
+          unzip -qo "$INSTALL_SRC" -d /tmp/install_extract
 
           EXE_FOUND=$(find /tmp/install_extract -type f -iname "mafia2.exe" | head -n 1)
           PHYSX_CORE_FOUND=$(find /tmp/install_extract -type f -iname "PhysXCore*.dll" | head -n 1)
           NX_COOKING_FOUND=$(find /tmp/install_extract -type f \( -iname "NxCooking*.dll" -o -iname "PhysXCooking*.dll" \) | head -n 1)
 
-          [ -n "$EXE_FOUND" ] || { echo "mafia2.exe not found in install.zip"; exit 1; }
-          [ -n "$PHYSX_CORE_FOUND" ] || { echo "PhysXCore DLL not found in install.zip"; exit 1; }
-          [ -n "$NX_COOKING_FOUND" ] || { echo "NxCooking/PhysXCooking DLL not found in install.zip"; exit 1; }
+          [ -n "$EXE_FOUND" ] || { echo "ERROR: mafia2.exe not found in '$INSTALL_SRC'"; exit 1; }
+          [ -n "$PHYSX_CORE_FOUND" ] || { echo "ERROR: PhysXCore DLL not found in '$INSTALL_SRC'"; exit 1; }
+          [ -n "$NX_COOKING_FOUND" ] || { echo "ERROR: NxCooking/PhysXCooking DLL not found in '$INSTALL_SRC'"; exit 1; }
 
           cp -f "$EXE_FOUND" "$GAME_DIR/pc/mafia2.exe"
           cp -f "$PHYSX_CORE_FOUND" "$PHYSX_DIR/PhysXCore_283.dll"
           cp -f "$NX_COOKING_FOUND" "$PHYSX_DIR/NxCooking_283.dll"
+          echo "Staged core files from '$INSTALL_SRC' into '$GAME_DIR/pc' and '$PHYSX_DIR'"
 
-          if [ -n "${{ inputs.apex_bundle_url }}" ]; then
-            curl -fsSL "${{ inputs.apex_bundle_url }}" -o /tmp/apex_bundle.pkg
-            if unzip -tq /tmp/apex_bundle.pkg >/dev/null 2>&1; then
-              unzip -qo /tmp/apex_bundle.pkg -d "$PHYSX_DIR"
-            else
-              tar -xf /tmp/apex_bundle.pkg -C "$PHYSX_DIR"
-            fi
-            find "$PHYSX_DIR" -mindepth 2 -type f -iname "APEX_*.dll" -exec mv -f {} "$PHYSX_DIR/" \;
-          fi
-
-          shasum -a 256 "$GAME_DIR/pc/mafia2.exe"
-          cat re/target.sha256
-
-      - name: Generate C code and build iOS libraries
-        run: |
-          GHIDRA_HOME="$GHIDRA_HOME" sh apple/prepare-game.sh "$HOME/mafia2-re-data/game" "$HOME/mafia2-re-data/physx" ios
-
-      - name: Build signed IPA
-        run: |
-          export M2_GAME_EXE="$HOME/mafia2-re-data/game/pc/mafia2.exe"
-          sh apple/make-ipa.sh
-
-      - name: Upload MafiaII.ipa artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MafiaII-ipa
-          path: build/MafiaII.ipa
-          if-no-files-found: error
+          if [ -n "$APEX_SRC" ]; then
+            echo "Using APEX archive path: $APEX_SRC"
+            if [ -f "$APEX_SRC" ]; then
+              ls -lh "$APEX_SRC"
+              if unzip -
