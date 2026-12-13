@@ -1,0 +1,76 @@
+name: Build MafiaII iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_exe_url:
+        description: "Direct download URL for pc/mafia2.exe"
+        required: true
+        type: string
+      physx_core_url:
+        description: "Direct download URL for PhysXCore_283.dll"
+        required: true
+        type: string
+      nx_cooking_url:
+        description: "Direct download URL for NxCooking_283.dll"
+        required: true
+        type: string
+      apex_bundle_url:
+        description: "Optional direct URL to a .zip/.tar.gz of APEX_*.dll files (leave empty if none)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ghidra and verify Java
+        run: |
+          brew install --cask ghidra
+          java -version
+          GHIDRA_DIR=$(find /opt/homebrew/Caskroom/ghidra -maxdepth 2 -type d -name "ghidra_*" | head -n 1)
+          echo "GHIDRA_HOME=$GHIDRA_DIR" >> "$GITHUB_ENV"
+
+      - name: Build Apple dependencies for iOS
+        run: |
+          sh apple/build-deps.sh ios
+
+      - name: Stage game executable and PhysX/APEX DLLs
+        run: |
+          GAME_DIR="$HOME/mafia2-re-data/game"
+          PHYSX_DIR="$HOME/mafia2-re-data/physx"
+          mkdir -p "$GAME_DIR/pc" "$PHYSX_DIR"
+          curl -fsSL "${{ inputs.game_exe_url }}" -o "$GAME_DIR/pc/mafia2.exe"
+          curl -fsSL "${{ inputs.physx_core_url }}" -o "$PHYSX_DIR/PhysXCore_283.dll"
+          curl -fsSL "${{ inputs.nx_cooking_url }}" -o "$PHYSX_DIR/NxCooking_283.dll"
+          if [ -n "${{ inputs.apex_bundle_url }}" ]; then
+            curl -fsSL "${{ inputs.apex_bundle_url }}" -o /tmp/apex_bundle.pkg
+            if unzip -tq /tmp/apex_bundle.pkg >/dev/null 2>&1; then
+              unzip -qo /tmp/apex_bundle.pkg -d "$PHYSX_DIR"
+            else
+              tar -xf /tmp/apex_bundle.pkg -C "$PHYSX_DIR"
+            fi
+            find "$PHYSX_DIR" -mindepth 2 -type f -iname "APEX_*.dll" -exec mv -f {} "$PHYSX_DIR/" \;
+          fi
+          shasum -a 256 "$GAME_DIR/pc/mafia2.exe"
+          cat re/target.sha256
+
+      - name: Generate C code and build iOS libraries
+        run: |
+          GHIDRA_HOME="$GHIDRA_HOME" sh apple/prepare-game.sh "$HOME/mafia2-re-data/game" "$HOME/mafia2-re-data/physx" ios
+
+      - name: Build signed IPA
+        run: |
+          export M2_GAME_EXE="$HOME/mafia2-re-data/game/pc/mafia2.exe"
+          sh apple/make-ipa.sh
+
+      - name: Upload MafiaII.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MafiaII-ipa
+          path: build/MafiaII.ipa
+          if-no-files-found: error
