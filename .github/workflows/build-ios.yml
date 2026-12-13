@@ -27,7 +27,7 @@ jobs:
           LATEST_TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/NationalSecurityAgency/ghidra/releases/latest | sed 's#.*/tag/##')
           [ -n "$LATEST_TAG" ] || { echo "Failed to resolve latest Ghidra tag"; exit 1; }
           ASSETS_HTML=$(curl -fsSL "https://github.com/NationalSecurityAgency/ghidra/releases/expanded_assets/$LATEST_TAG")
-          GHIDRA_URL=$(printf '\%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
+          GHIDRA_URL=$(printf '%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
           [ -n "$GHIDRA_URL" ] || { echo "Failed to resolve Ghidra zip URL for tag $LATEST_TAG"; exit 1; }
           curl -fsSL "https://github.com${GHIDRA_URL}" -o /tmp/ghidra.zip
           mkdir -p "$HOME/ghidra"
@@ -42,6 +42,7 @@ jobs:
 
       - name: Stage game executable and PhysX/APEX DLLs
         run: |
+          set -e
           INSTALL_SRC="${{ inputs.install_zip_path }}"
           APEX_SRC="${{ inputs.apex_zip_path }}"
           GAME_DIR="$HOME/mafia2-re-data/game"
@@ -50,7 +51,7 @@ jobs:
 
           echo "Workspace directory: $(pwd)"
           echo "Using install archive path: $INSTALL_SRC"
-          [ -f "$INSTALL_SRC" ] || { echo "ERROR: File not found at path '$INSTALL_SRC'"; ls -la; exit 1; }
+          [ -n "$INSTALL_SRC" ] && [ -f "$INSTALL_SRC" ] || { echo "ERROR: File not found at path '$INSTALL_SRC'"; ls -la; exit 1; }
           ls -lh "$INSTALL_SRC"
           unzip -qo "$INSTALL_SRC" -d /tmp/install_extract
 
@@ -71,4 +72,33 @@ jobs:
             echo "Using APEX archive path: $APEX_SRC"
             if [ -f "$APEX_SRC" ]; then
               ls -lh "$APEX_SRC"
-              if unzip -
+              if unzip -tq "$APEX_SRC" >/dev/null 2>&1; then
+                unzip -qo "$APEX_SRC" -d "$PHYSX_DIR"
+              else
+                tar -xf "$APEX_SRC" -C "$PHYSX_DIR"
+              fi
+              find "$PHYSX_DIR" -mindepth 2 -type f -iname "APEX_*.dll" -exec mv -f {} "$PHYSX_DIR/" \;
+              echo "Staged APEX files from '$APEX_SRC' into '$PHYSX_DIR'"
+            else
+              echo "WARNING: APEX archive not found at '$APEX_SRC', skipping"
+            fi
+          fi
+
+          shasum -a 256 "$GAME_DIR/pc/mafia2.exe"
+          cat re/target.sha256
+
+      - name: Generate C code and build iOS libraries
+        run: |
+          GHIDRA_HOME="$GHIDRA_HOME" sh apple/prepare-game.sh "$HOME/mafia2-re-data/game" "$HOME/mafia2-re-data/physx" ios
+
+      - name: Build signed IPA
+        run: |
+          export M2_GAME_EXE="$HOME/mafia2-re-data/game/pc/mafia2.exe"
+          sh apple/make-ipa.sh
+
+      - name: Upload MafiaII.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MafiaII-ipa
+          path: build/MafiaII.ipa
+          if-no-files-found: error
