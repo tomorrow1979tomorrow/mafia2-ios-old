@@ -23,11 +23,12 @@ jobs:
       - name: Install Ghidra and verify Java
         run: |
           java -version
-          GHIDRA_URL=$(curl -fsSL https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
-            | grep -oE 'https://github\.com/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' \
-            | head -n 1)
-          [ -n "$GHIDRA_URL" ] || { echo "Failed to resolve latest Ghidra release URL"; exit 1; }
-          curl -fsSL "$GHIDRA_URL" -o /tmp/ghidra.zip
+          LATEST_TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/NationalSecurityAgency/ghidra/releases/latest | sed 's#.*/tag/##')
+          [ -n "$LATEST_TAG" ] || { echo "Failed to resolve latest Ghidra tag"; exit 1; }
+          ASSETS_HTML=$(curl -fsSL "https://github.com/NationalSecurityAgency/ghidra/releases/expanded_assets/$LATEST_TAG")
+          GHIDRA_URL=$(printf '%s\n' "$ASSETS_HTML" | grep -oE '/NationalSecurityAgency/ghidra/releases/download/[^"]+\.zip' | head -n 1)
+          [ -n "$GHIDRA_URL" ] || { echo "Failed to resolve Ghidra zip URL for tag $LATEST_TAG"; exit 1; }
+          curl -fsSL "https://github.com${GHIDRA_URL}" -o /tmp/ghidra.zip
           mkdir -p /opt/ghidra
           unzip -qo /tmp/ghidra.zip -d /opt/ghidra
           GHIDRA_DIR=$(find /opt/ghidra -maxdepth 2 -type d -name "ghidra_*" | head -n 1)
@@ -62,4 +63,28 @@ jobs:
           if [ -n "${{ inputs.apex_bundle_url }}" ]; then
             curl -fsSL "${{ inputs.apex_bundle_url }}" -o /tmp/apex_bundle.pkg
             if unzip -tq /tmp/apex_bundle.pkg >/dev/null 2>&1; then
-              unzip
+              unzip -qo /tmp/apex_bundle.pkg -d "$PHYSX_DIR"
+            else
+              tar -xf /tmp/apex_bundle.pkg -C "$PHYSX_DIR"
+            fi
+            find "$PHYSX_DIR" -mindepth 2 -type f -iname "APEX_*.dll" -exec mv -f {} "$PHYSX_DIR/" \;
+          fi
+
+          shasum -a 256 "$GAME_DIR/pc/mafia2.exe"
+          cat re/target.sha256
+
+      - name: Generate C code and build iOS libraries
+        run: |
+          GHIDRA_HOME="$GHIDRA_HOME" sh apple/prepare-game.sh "$HOME/mafia2-re-data/game" "$HOME/mafia2-re-data/physx" ios
+
+      - name: Build signed IPA
+        run: |
+          export M2_GAME_EXE="$HOME/mafia2-re-data/game/pc/mafia2.exe"
+          sh apple/make-ipa.sh
+
+      - name: Upload MafiaII.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MafiaII-ipa
+          path: build/MafiaII.ipa
+          if-no-files-found: error
